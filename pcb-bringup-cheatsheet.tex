@@ -1,0 +1,176 @@
+\documentclass[10pt,landscape]{extarticle}
+\usepackage[letterpaper,landscape,margin=0.5in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{multicol}
+\usepackage{enumitem}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{accent}{HTML}{1F5FAD}
+\definecolor{tint}{HTML}{EEF3FA}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\columnsep}{18pt}
+\setlength{\columnseprule}{0.3pt}
+\setlist{nosep,leftmargin=*,itemsep=2pt}
+\renewcommand{\arraystretch}{1.15}
+
+\newcommand{\sect}[1]{\vspace{8pt}{\large\bfseries\color{accent}#1}\par\vspace{1pt}\hrule\vspace{3pt}}
+\newcommand{\sub}[1]{\vspace{5pt}{\bfseries #1}\par}
+\newcommand{\OL}{\textsf{OL}}
+
+\begin{document}
+
+% ---------- Header + flow ----------
+{\LARGE\bfseries PCB Bring-Up Cheatsheet}\hfill
+{\small Source: Cadence, \href{https://resources.pcb.cadence.com/blog/the-definitive-guide-to-pcb-bring-up}{\emph{The Definitive Guide to PCB Bring-Up}} (Oct 2023)}
+
+\vspace{4pt}
+\begin{center}
+\begin{tikzpicture}[
+  stage/.style={draw=accent, rounded corners=3pt, fill=tint, align=center,
+                minimum width=4.3cm, minimum height=1.15cm, font=\small},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, accent}]
+  \node[stage] (s1) {\textbf{1 Inspect}\\Power off, no code\\Continuity, defects};
+  \node[stage, right=0.5cm of s1] (s2) {\textbf{2 Set up supply}\\Board not connected\\V, polarity, I-limit};
+  \node[stage, right=0.5cm of s2] (s3) {\textbf{3 Power on}\\Thermal camera first\\Rails, clock, JTAG};
+  \node[stage, right=0.5cm of s3] (s4) {\textbf{4 Program}\\Match I/O voltage\\Prints, GPIO toggle};
+  \draw[arr] (s1) -- (s2); \draw[arr] (s2) -- (s3); \draw[arr] (s3) -- (s4);
+  \node[font=\footnotesize\itshape, below=2pt of s1.south west, anchor=north west]
+    {Check passively first, then add power, then code. Stop at any red flag: a short, a hot spot, a wrong rail.};
+  \node[draw=accent, dashed, rounded corners=3pt, align=center, font=\small,
+        minimum height=1.15cm, right=0.6cm of s4] (s5) {\textbf{5 When things go wrong}\\Prove the toolchain on a\\vendor eval kit first};
+  \draw[arr, dashed] (s5) -- (s4);
+\end{tikzpicture}
+\end{center}
+\vspace{-6pt}
+
+\begin{multicols*}{3}\raggedcolumns
+
+% ---------- 1. Physical inspection ----------
+\sect{1. Physical inspection (power off)}
+Find shorts, opens and defects with a meter and microscope before any power touches the board.
+
+\sub{Continuity checks}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright}p{2.0cm}>{\raggedright}p{1.5cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Probe between} & \textbf{Good} & \textbf{Bad reading means} \\
+\midrule
+Regulator out $\leftrightarrow$ IC power pins & $\sim$0\,$\Omega$ & \OL{} = open: broken/scratched trace, missing via or drill, cold joint, lifted pin; chip unpowered \\
+Two separate rails & Very high / \OL & A few $\Omega$ = near-short between rails \\
+Rail $\leftrightarrow$ GND & Starts low, climbs & Stays $\approx$0\,$\Omega$ = short to ground \\
+Rails joined by a divider & Divider's value & Far off design = wrong part or short \\
+\bottomrule
+\end{tabularx}
+\begin{itemize}
+  \item \textbf{\OL} (over limit) = no path, effectively infinite resistance. \emph{Low resistance never means isolation.}
+  \item Rail-to-GND starting low then climbing is normal: the meter is charging the decoupling caps.
+  \item \textbf{Example:} 2\,$\Omega$ between 3.3\,V and 1.8\,V rails. Powered: $\sim$0.75\,A flows, regulators heat and are stressed, $\sim$3.3\,V lands on 1.8\,V parts (likely destroying them).
+\end{itemize}
+
+\columnbreak
+\sub{Fabrication defects (microscope)}
+\begin{itemize}
+  \item Burrs, haloing, scratches/opens in traces
+  \item Delamination, crazing, bow and twist
+  \item Copper bridges between features
+  \item Missing or wandered drills
+  \begin{itemize}
+    \item IPC Class 3: no breakout, $\geq$2\,mil annular ring
+    \item IPC Class 2: breakout up to 90\textdegree{} allowed
+  \end{itemize}
+  \item Tape test for copper adhesion
+\end{itemize}
+
+\sub{Assembly defects}
+\begin{itemize}
+  \item Tombstoning (chip part standing on one end)
+  \item Cold joints (dull, grainy, poorly wetted)
+  \item Solder bridges between pins
+  \item Wrong part or wrong orientation (polarity mark, pin 1)
+  \item Prefer assembler-sourced parts over consigned: fewer mix-ups
+\end{itemize}
+
+
+% ---------- 2. Power supply ----------
+\columnbreak
+\sect{2. Power supply setup (not connected)}
+Verify the supply on its own, so a mistake costs a fuse, not the board.
+
+\begin{tabularx}{\linewidth}{@{}>{\raggedright}p{2.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Check} & \textbf{Why} \\
+\midrule
+Lead polarity; no shorts in cabling & Reversed polarity can kill parts instantly \\
+Output voltage, confirmed with a meter & Overvoltage kills ICs; the panel can be off \\
+Current limit just above expected draw & A hidden short hits the limit instead of burning traces/parts \\
+Inline fuse if source has no limit & Same protection without a limit \\
+Floating-ground handling & Avoid ground offsets between supply, board and test gear \\
+\bottomrule
+\end{tabularx}
+\smallskip
+AC vs DC and CV vs CC mode matter, but the \emph{core} checks are voltage, polarity and current limit.
+
+\end{multicols*}
+\newpage
+{\LARGE\bfseries PCB Bring-Up Cheatsheet}\hfill{\small Back: power-on, programming, troubleshooting}
+\vspace{6pt}
+\begin{multicols*}{3}\raggedcolumns
+% ---------- 3. First power-on ----------
+\begin{minipage}{\linewidth}
+\setlength{\parskip}{2pt}
+\sect{3. First power-on}
+Watch for heat first, then confirm rails, clock and debug access.
+\begin{enumerate}
+  \item \textbf{Thermal camera} on the board. Hot spot $\Rightarrow$ cut power immediately.
+  \item \textbf{Measure every rail vs GND}; compare to design values.
+  \item \textbf{Check oscillator frequency} (scope or near-field probe). A wrong/stopped clock breaks baud timing: UART output garbled or missing even when the UART is fine.
+  \item \textbf{Confirm JTAG/SWD pinout and cable fit} (e.g.\ Tag-Connect).
+  \item \textbf{Pre-flash thermal profile} as a baseline.
+\end{enumerate}
+\fcolorbox{accent}{tint}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small
+\textbf{Symptom:} rails good, JTAG flashing works, no UART output $\Rightarrow$ suspect the \textbf{clock} before the UART.}}
+\end{minipage}
+
+
+% ---------- 4. First programming ----------
+\columnbreak
+\sect{4. First programming}
+Prove you can talk to and control the chip before running real firmware.
+\begin{enumerate}
+  \item \textbf{Match programmer I/O voltage} to the board (1.8 / 3.3 / 5\,V).
+  \item \textbf{Read and back up} existing firmware before writing.
+  \item \textbf{Add plenty of debug prints.}
+  \item \textbf{Open a debug port} or USB-UART (e.g.\ CP2102N + PuTTY).
+  \item \textbf{Toggle a GPIO} (LED or scope) to prove code runs and you control pins.
+  \item \textbf{Post-flash thermal profile}: rise over baseline $\approx$ firmware power use.
+\end{enumerate}
+
+% ---------- 5. When things go wrong ----------
+\sect{5. When things go wrong}
+Buy the vendor \textbf{eval kit early} and prove the toolchain on it: compiler, programmer, debugger, flashing flow. The toolchain is then known-good, so a failure points at your board. Ready-made checkout firmware is a side benefit, not the main reason.
+
+% ---------- Common mistakes ----------
+\columnbreak
+\sect{Common mistakes to avoid}
+\begin{tabularx}{\linewidth}{@{}>{\raggedright}p{2.55cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\textbf{Mistaken belief} & \textbf{Correct idea} \\
+\midrule
+2\,$\Omega$ between rails = separated & Low $R$ = connected; separate rails read very high / \OL \\
+Unconnected wires read 0\,$\Omega$ & No path reads \OL{} ($\infty$) \\
+Key supply checks: AC/DC, CV/CC & Set + verify voltage, polarity, current limit \\
+No UART output = UART faulty & Check the clock first: wrong oscillator breaks baud \\
+Eval kit = write checkout FW early & Eval kit = prove toolchain, remove a failure point \\
+\bottomrule
+\end{tabularx}
+
+\end{multicols*}
+\end{document}
